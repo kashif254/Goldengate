@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Oracle GoldenGate MA Diagnostic Triage Engine (Community Edition)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #0f172a; color: #e2e8f0; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+        .glass-panel { background: rgba(30, 41, 59, 0.72); backdrop-filter: blur(10px); border: 1px solid #334155; }
+        .code-wrap { position: relative; margin-top: 0.5rem; }
+        .code-block { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Courier New', monospace; background-color: #020617; color: #4ade80; padding: 0.9rem 4.5rem 0.9rem 0.9rem; border-radius: 0.5rem; overflow-x: auto; border: 1px solid #16a34a; white-space: pre-wrap; word-break: break-word; font-size: 0.75rem; line-height: 1.45; }
+        .copy-btn { position: absolute; top: 0.45rem; right: 0.45rem; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; border-radius: 0.35rem; padding: 0.2rem 0.5rem; font-size: 0.65rem; font-weight: 700; cursor: pointer; transition: all 0.15s ease; }
+        .copy-btn:hover { background: #334155; color: #fff; }
+        .metric-card { background-color: #1e293b; padding: 1rem; border-radius: 0.5rem; text-align: center; border: 1px solid #334155; transition: all 0.25s ease; }
+        .policy-banner { background: repeating-linear-gradient(45deg, #7f1d1d, #7f1d1d 10px, #991b1b 10px, #991b1b 20px); border: 2px solid #ef4444; }
+        .chart-container { position: relative; width: 100%; height: 250px; }
+
+        .server-node {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border: 2px solid #334155;
+            border-radius: 12px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            position: relative;
+            z-index: 10;
+            width: 112px;
+            height: 112px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .node-icon { font-size: 2.5rem; filter: drop-shadow(0 0 10px currentColor); }
+        .data-track {
+            height: 6px;
+            background: #1e293b;
+            border-radius: 3px;
+            position: relative;
+            overflow: hidden;
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
+            flex-grow: 1;
+            margin: 0 4px;
+        }
+        .packet {
+            position: absolute;
+            top: 0;
+            left: -35px;
+            height: 100%;
+            width: 30px;
+            border-radius: 3px;
+            background: currentColor;
+            box-shadow: 0 0 10px currentColor, 0 0 18px currentColor;
+        }
+        .packet-fast { animation: movePacket 1.1s linear infinite; }
+        .packet-slow { animation: movePacket 5.5s linear infinite; }
+        .packet-stopped { display: none; }
+        @keyframes movePacket {
+            0% { left: -35px; }
+            100% { left: 100%; }
+        }
+
+        .threat-critical { border-color: #ef4444; box-shadow: 0 0 20px rgba(239, 68, 68, 0.4), inset 0 0 20px rgba(239, 68, 68, 0.2); animation: pulseCrit 2s infinite; }
+        .threat-warning { border-color: #f59e0b; box-shadow: 0 0 20px rgba(245, 158, 11, 0.35), inset 0 0 18px rgba(245, 158, 11, 0.18); }
+        .threat-info { border-color: #38bdf8; box-shadow: 0 0 20px rgba(56, 189, 248, 0.35), inset 0 0 18px rgba(56, 189, 248, 0.18); }
+        .threat-healthy { border-color: #22c55e; box-shadow: 0 0 18px rgba(34, 197, 94, 0.22); }
+        @keyframes pulseCrit {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #0f172a; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #475569; }
+    </style>
+</head>
+<body class="p-4 sm:p-6 min-h-screen relative">
+
+    <!-- SETTINGS MODAL -->
+    <div id="settingsModal" class="fixed inset-0 bg-slate-900/90 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-800 border border-slate-600 rounded-xl p-6 w-full max-w-lg shadow-2xl">
+            <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
+                <h3 class="text-xl font-bold text-sky-400">Environment Settings</h3>
+                <button onclick="closeSettings()" class="text-slate-400 hover:text-white font-bold text-2xl leading-none" aria-label="Close Settings">&times;</button>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-bold text-slate-300 mb-1">Global Streams Pool Size</label>
+                    <input type="text" id="inputStreamsPool" class="w-full bg-slate-900 border border-slate-600 rounded p-2 text-sky-300 focus:outline-none focus:border-sky-500 font-mono text-sm" placeholder="e.g., 32 GB Total">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-bold text-slate-300 mb-1">Replicat Memory Allocations</label>
+                    <p class="text-xs text-slate-400 mb-2">Enter your environment's per-Replicat memory limits (MAX_SGA_SIZE / pool targets) to display on the main dashboard.</p>
+                    <textarea id="inputRepMem" class="w-full h-32 bg-slate-900 border border-slate-600 rounded p-2 text-sky-300 focus:outline-none focus:border-sky-500 font-mono text-sm" spellcheck="false" placeholder="REP_MAIN: 8 GB&#10;REP_TGT: 8 GB&#10;REP_01 to REP_08: 2 GB each"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-bold text-slate-300 mb-1">Operational Notes / Change Policy</label>
+                    <input type="text" id="inputOtherNotes" class="w-full bg-slate-900 border border-slate-600 rounded p-2 text-sky-300 focus:outline-none focus:border-sky-500 font-mono text-sm" placeholder="e.g., Verify message movement before any process restart">
+                </div>
+            </div>
+
+            <div class="mt-6 flex justify-between items-center gap-3">
+                <button onclick="resetSettings()" class="px-3 py-2 bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-600 rounded text-xs font-bold transition-colors">Reset Defaults</button>
+                <div class="flex gap-3">
+                    <button onclick="closeSettings()" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded text-sm font-bold transition-colors">Cancel</button>
+                    <button onclick="saveSettings()" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded text-sm font-bold transition-colors">Save Configuration</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        <!-- HEADER -->
+        <header class="border-b border-slate-700 pb-4">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h1 class="text-2xl sm:text-3xl font-bold text-sky-400">GoldenGate MA Triage Engine</h1>
+                        <span class="text-[10px] font-bold uppercase tracking-widest bg-sky-900/60 text-sky-300 border border-sky-500/40 px-2 py-0.5 rounded-full">Community Edition</span>
+                    </div>
+                    <p class="text-slate-400 mt-1 text-sm">Interactive Heartbeat Lag Analyzer, Visual Pipeline Debugger &amp; DBA Runbook</p>
+                </div>
+
+                <div class="flex flex-col items-start md:items-end gap-2 w-full md:w-auto">
+                    <button onclick="openSettings()" class="text-xs font-bold bg-slate-700 hover:bg-slate-600 text-white py-1.5 px-3 rounded shadow transition-colors border border-slate-600 flex items-center gap-1.5">
+                        <span>&#9881;&#65039;</span> Settings (Pool &amp; Replicat Memory)
+                    </button>
+                    <div id="configDisplay" class="text-left md:text-right text-xs text-slate-300 font-mono bg-slate-800/80 p-3 rounded border border-slate-600 shadow-inner leading-relaxed w-full md:max-w-sm">
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- LEFT COLUMN -->
+            <div class="lg:col-span-4 space-y-4">
+
+                <div class="glass-panel p-4 rounded-xl">
+                    <label for="scenarioSelector" class="block text-sm font-bold text-sky-300 mb-2 uppercase tracking-wide">Quick Load Sample Scenarios</label>
+                    <select id="scenarioSelector" class="w-full bg-slate-800 text-slate-200 border border-slate-600 rounded p-2 text-sm focus:outline-none focus:border-sky-500" onchange="loadScenario()">
+                        <option value="">-- Select a Scenario to Auto-Fill --</option>
+                        <option value="sludge">Warning: Waiting on Memory (Sludge)</option>
+                        <option value="barrier">Critical: Barrier Transaction</option>
+                        <option value="brickwall">Critical: Brick Wall / Massive Churn</option>
+                        <option value="network">Warning: Network / Disk Bottleneck</option>
+                        <option value="source">Warning: Source DB Bottleneck</option>
+                        <option value="phantom">Critical: Phantom Lag (Seed Job Stall)</option>
+                        <option value="healthy">Healthy Pipeline</option>
+                    </select>
+                    <p class="text-[11px] text-slate-400 mt-2">Sample payloads use synthetic values. Nothing leaves your browser.</p>
+                </div>
+
+                <div class="glass-panel p-4 rounded-xl">
+                    <label for="alertInput" class="block text-sm font-bold text-sky-300 mb-2 uppercase tracking-wide">Paste Heartbeat Lag Payload</label>
+                    <textarea id="alertInput" class="w-full h-72 bg-slate-900 text-slate-300 border border-slate-700 rounded p-3 text-xs font-mono focus:outline-none focus:border-sky-500 leading-relaxed" spellcheck="false">Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 5.000000
+Data Pump Read Lag ......................: 2.000000
+Replicat Read Lag .......................: 850.000000
+Replicat Apply Lag ......................: 143.000000
+Total Lag ...............................: 1000.000000
+System Lag ..............................: 1005.000000</textarea>
+                    <button onclick="analyzeLag()" class="mt-4 w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-3 px-4 rounded transition-colors shadow-lg shadow-sky-900/50 uppercase tracking-widest text-sm">
+                        Execute Advanced Triage
+                    </button>
+                </div>
+
+                <div class="glass-panel p-4 rounded-xl overflow-hidden">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest border-b border-slate-700 pb-2 mb-3">Triage Logic Engine Rules</h4>
+                    <ul class="text-[11px] text-slate-300 space-y-3.5 font-mono leading-tight">
+                        <li>
+                            <span class="text-fuchsia-400 font-bold">0. Phantom Lag (Seed Stall):</span><br>
+                            Total &gt; 300s AND Sum of hops &lt; 10% of Total
+                        </li>
+                        <li>
+                            <span class="text-red-400 font-bold">1. Brick Wall (Stall / Massive Churn):</span><br>
+                            System &gt; 1800s AND (System - Total) &gt; 300s
+                        </li>
+                        <li>
+                            <span class="text-rose-400 font-bold">2. Barrier (High Read &amp; Apply):</span><br>
+                            Apply Lag &gt; 20% AND Read Lag &gt; 20%
+                        </li>
+                        <li>
+                            <span class="text-orange-400 font-bold">3. Sludge (Waiting on Memory):</span><br>
+                            Replicat Read Lag &gt; 70% of Total Lag
+                        </li>
+                        <li>
+                            <span class="text-sky-400 font-bold">4. Network / Distribution:</span><br>
+                            Data Pump Read Lag &gt; 50% of Total Lag
+                        </li>
+                        <li>
+                            <span class="text-yellow-400 font-bold">5. Extract / Source:</span><br>
+                            Extract Lag &gt; 50% of Total Lag
+                        </li>
+                    </ul>
+
+                    <button onclick="toggleRuleAnatomy()" class="mt-4 w-full bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold py-2 px-4 rounded transition-colors text-xs border border-slate-600 flex items-center justify-center gap-2">
+                        <span>&#128216;</span> Rule Anatomy &amp; Percentage Logic
+                    </button>
+
+                    <div id="ruleAnatomyContainer" class="hidden mt-4 text-xs text-slate-300 space-y-4 p-4 bg-slate-900 rounded border border-slate-700 max-h-96 overflow-y-auto custom-scroll">
+                        <p>Raw lag metrics can be deceiving during a critical incident. A Replicat Read Lag of 500 seconds looks severe on a dashboard—but if Total Lag is 50,000 seconds, Read Lag accounts for only 1% of the problem, meaning the real bottleneck lies elsewhere.</p>
+                        <p>The percentage-based triage logic converts raw seconds into a distribution of blame. By calculating what share of total end-to-end "flight time" a heartbeat record spent in each component, the engine isolates the architectural layer most likely responsible for the delay.</p>
+
+                        <div class="border-t border-slate-700 pt-3 mt-3">
+                            <h5 class="font-bold text-sky-400 uppercase tracking-wider mb-2">The Core Formula</h5>
+                            <p>The engine computes the weight of each hop using:</p>
+                            <div class="bg-black text-green-400 p-2 rounded mt-1 font-mono text-center">
+                                (Component Lag / Total Lag) * 100 = % of Total Bottleneck
+                            </div>
+                        </div>
+
+                        <div class="border-t border-slate-700 pt-3 mt-3">
+                            <h5 class="font-bold text-sky-400 uppercase tracking-wider mb-3">Breakdown of the Rules</h5>
+
+                            <div class="space-y-4">
+                                <div>
+                                    <span class="text-fuchsia-400 font-bold">0. Phantom Lag: Sum of Hops &lt; 10%</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> If Extract + Pump + Read + Apply sums to less than 10% of Total Lag (when Total &gt; 300s), the physical pipeline is moving quickly.</li>
+                                        <li><strong>What it means:</strong> Over 90% of the reported lag happened before Extract even captured the record. Check the source heartbeat seed job (<code>DBMS_SCHEDULER</code>) or source clock/freeze events.</li>
+                                    </ul>
+                                </div>
+
+                                <div>
+                                    <span class="text-red-400 font-bold">1. Brick Wall: System &gt; 1800s AND (System - Total) &gt; 300s</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> System Lag measures current staleness while Total Lag reflects only the last completed heartbeat. When they drift apart, no new heartbeat has committed recently.</li>
+                                        <li><strong>What it means:</strong> Either the Replicat is stopped/ABENDED/blocked by a lock, or it is actively grinding through one massive transaction. Always check <code>TOTAL_MESSAGES_APPLIED</code> before restarting.</li>
+                                    </ul>
+                                </div>
+
+                                <div>
+                                    <span class="text-rose-400 font-bold">2. Barrier Transaction: Read &gt; 20% AND Apply &gt; 20%</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> Both the read queue and database execution engine carry a large share of total delay at the same time.</li>
+                                        <li><strong>What it means:</strong> A large or cross-dependent transaction (often DDL or an unindexed bulk DML) is likely forcing parallel apply workers to wait while subsequent trail data stacks up behind it.</li>
+                                    </ul>
+                                </div>
+
+                                <div>
+                                    <span class="text-orange-400 font-bold">3. Sludge (Waiting on Memory): Read Lag &gt; 70%</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> The heartbeat spent over 70% of its lifespan waiting on the target OS disk before being pushed into memory.</li>
+                                        <li><strong>What it means:</strong> The target Streams Pool (or your configured Replicat memory allocation) is likely saturated, forcing the apply receiver to pause reading from the trail.</li>
+                                    </ul>
+                                </div>
+
+                                <div>
+                                    <span class="text-sky-400 font-bold">4. Network / Distribution: Pump Read Lag &gt; 50%</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> More than half of total flight time occurred between the source trail and target trail.</li>
+                                        <li><strong>What it means:</strong> Investigate network latency/packet loss, firewall rules, Distribution/Receiver Service errors, or full target trail filesystems.</li>
+                                    </ul>
+                                </div>
+
+                                <div>
+                                    <span class="text-yellow-400 font-bold">5. Source Bottleneck: Extract Lag &gt; 50%</span>
+                                    <ul class="list-disc pl-4 mt-1 space-y-1">
+                                        <li><strong>The Logic:</strong> More than half of total flight time occurred before data even reached the local source trail.</li>
+                                        <li><strong>What it means:</strong> Check source redo/archive log I/O, supplemental logging overhead, or large uncommitted transactions spilling Extract cache to disk.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="pt-2 border-t border-slate-700 italic text-slate-400">Relying on ratios rather than fixed second thresholds lets the rules scale across both minor spikes and multi-hour backlogs.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN -->
+            <div class="lg:col-span-8 space-y-6" id="resultsContainer" style="display: none;">
+
+                <!-- DIAGNOSIS HEADER -->
+                <div class="glass-panel p-6 rounded-xl relative overflow-hidden">
+                    <div id="statusIndicator" class="absolute top-0 left-0 w-2 h-full bg-slate-500"></div>
+                    <div class="pl-4">
+                        <h2 class="text-xl sm:text-2xl font-bold mb-1" id="diagnosisTitle">Diagnosis Pending...</h2>
+                        <p class="text-slate-300 text-sm" id="diagnosisSubtext">Analyzing metrics...</p>
+                        <div class="mt-2 flex flex-wrap gap-2 text-[11px] font-mono text-slate-400" id="parsedMeta"></div>
+                    </div>
+
+                    <div id="masterLagExplanation" class="mt-5 pl-4"></div>
+
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-5 ml-4">
+                        <div class="metric-card" id="card-ext"><div class="text-xs text-slate-400 uppercase">Extract</div><div class="text-lg font-bold" id="m-ext">0s</div><div class="text-[10px] text-slate-400 mt-0.5" id="p-ext">0%</div></div>
+                        <div class="metric-card" id="card-net"><div class="text-xs text-slate-400 uppercase">Network</div><div class="text-lg font-bold" id="m-net">0s</div><div class="text-[10px] text-slate-400 mt-0.5" id="p-net">0%</div></div>
+                        <div class="metric-card" id="card-read"><div class="text-xs text-slate-400 uppercase">Rep Read</div><div class="text-lg font-bold" id="m-read">0s</div><div class="text-[10px] text-slate-400 mt-0.5" id="p-read">0%</div></div>
+                        <div class="metric-card" id="card-apply"><div class="text-xs text-slate-400 uppercase">Rep Apply</div><div class="text-lg font-bold" id="m-apply">0s</div><div class="text-[10px] text-slate-400 mt-0.5" id="p-apply">0%</div></div>
+                    </div>
+                </div>
+
+                <!-- DUAL CHARTS -->
+                <div class="glass-panel p-6 rounded-xl">
+                    <h3 class="text-xl font-bold text-sky-300 mb-4 border-b border-slate-700 pb-2">Advanced Distribution Analytics</h3>
+                    <div id="chartFallback" class="hidden p-4 rounded bg-slate-900 border border-slate-700 text-xs text-amber-300 mb-4">
+                        Chart.js CDN could not be loaded (offline/restricted network). Numeric metrics and diagnostic runbooks remain fully functional.
+                    </div>
+                    <div id="chartGrid" class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div class="col-span-1">
+                            <h4 class="text-xs text-center text-slate-400 font-bold uppercase mb-2">Lag Composition (%)</h4>
+                            <div class="chart-container">
+                                <canvas id="doughnutChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="col-span-2">
+                            <h4 id="barChartTitle" class="text-xs text-center text-slate-400 font-bold uppercase mb-2">Component Lag (Seconds)</h4>
+                            <div class="chart-container">
+                                <canvas id="barChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ACTION PLAN & VISUAL PIPELINE -->
+                <div class="glass-panel p-6 rounded-xl">
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 border-b border-slate-700 pb-2 gap-4">
+                        <h3 class="text-xl font-bold text-sky-300">DBA Action Plan &amp; Commands</h3>
+                        <button onclick="toggleDeepDive()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded text-sm font-bold shadow transition-colors flex items-center gap-2 whitespace-nowrap">
+                            <span>&#128216;</span> Deep Dive: Anatomy of this Bottleneck
+                        </button>
+                    </div>
+
+                    <div id="deepDiveContainer" style="display: none;" class="bg-slate-900 rounded-lg border border-indigo-500/50 mb-6 p-6 shadow-inner">
+                    </div>
+
+                    <div class="policy-banner p-4 rounded text-white shadow-lg mb-6">
+                        <div class="font-black text-base mb-1 flex items-center gap-2"><span>&#128680;</span> OPERATIONAL SAFETY &amp; CHANGE CONTROL</div>
+                        <p class="text-xs sm:text-sm font-medium leading-relaxed">
+                            <strong>GATHERING STATS:</strong> Typically non-disruptive and often safe to run without bouncing GoldenGate—follow your organization's change policy (note: cursor invalidation depends on <code>NO_INVALIDATE</code>).<br>
+                            <strong>PROCESS RESTARTS:</strong> Confirm whether messages are actively moving before stopping any Extract, Distribution Path, Receiver, or Replicat. Obtain appropriate change/incident approval per your team's runbook.
+                        </p>
+                    </div>
+
+                    <div id="visualExplanation"></div>
+                    <div id="actionSteps" class="space-y-6"></div>
+                </div>
+
+                <!-- QUERY LIBRARY -->
+                <div class="glass-panel p-6 rounded-xl bg-slate-900 border-indigo-500/30">
+                    <h3 class="text-lg font-bold text-indigo-400 mb-4 border-b border-slate-700 pb-2 flex items-center gap-2"><span>&#128218;</span> Essential Monitoring Queries Library</h3>
+                    <div class="space-y-3">
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Check Apply Progress (Server State &amp; Messages Applied)</summary>
+                            <p class="text-xs text-slate-400 mt-2 italic">Run twice 30–60 seconds apart. If <code>TOTAL_MESSAGES_APPLIED</code> increases, the Replicat is actively processing work.</p>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT SID, SERIAL#, APPLY_NAME, SERVER_ID, TRANSACTION_ID, DEP_TRANSACTION_ID,
+       TOTAL_ASSIGNED, TOTAL_MESSAGES_APPLIED, MESSAGE_SEQUENCE, STATE, APPLY_TIME
+FROM V$GG_APPLY_SERVER
+WHERE APPLY_NAME LIKE '%&lt;REPLICAT_NAME&gt;%'
+ORDER BY APPLY_NAME, SERVER_ID;</pre>
+                            </div>
+                        </details>
+
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Check Receiver Status (Waiting on Memory?)</summary>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT SID, SERIAL#, APPLY_NAME, STARTUP_TIME, STATE, CURRENT_POSITION
+FROM V$GG_APPLY_RECEIVER
+ORDER BY CURRENT_POSITION DESC;</pre>
+                            </div>
+                        </details>
+
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Check Replicat Table Stats (DML Volume &amp; Wait Dependencies)</summary>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT APPLY_NAME, SERVER_ID, SOURCE_TABLE_NAME, LAST_UPDATE,
+       TOTAL_INSERTS, TOTAL_DELETES, TOTAL_UPDATES, WAIT_DEPENDENCIES
+FROM V$GOLDENGATE_TABLE_STATS
+WHERE DESTINATION_TABLE_NAME = UPPER('&amp;table_name');</pre>
+                            </div>
+                        </details>
+
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Check Table Statistics &amp; Modification History</summary>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT OWNER, TABLE_NAME, PARTITION_NAME, NUM_ROWS, LAST_ANALYZED, STALE_STATS
+FROM DBA_TAB_STATISTICS
+WHERE OWNER = UPPER('&amp;owner')
+  AND TABLE_NAME = UPPER('&amp;table_name');
+
+SELECT TABLE_OWNER, TABLE_NAME, PARTITION_NAME, INSERTS, UPDATES, DELETES, TIMESTAMP
+FROM DBA_TAB_MODIFICATIONS
+WHERE TABLE_OWNER = UPPER('&amp;owner')
+  AND TABLE_NAME = UPPER('&amp;table_name')
+ORDER BY TIMESTAMP DESC;</pre>
+                            </div>
+                        </details>
+
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Streams Pool &amp; Apply Coordinator Statistics</summary>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT * FROM V$STREAMS_POOL_STATISTICS;
+
+SELECT SID, SERIAL#, STATE, TOTAL_APPLIED, TOTAL_RECEIVED, TOTAL_WAIT_DEPS, APPLY_NAME
+FROM V$GG_APPLY_COORDINATOR;</pre>
+                            </div>
+                        </details>
+
+                        <details class="bg-slate-800 p-3 rounded border border-slate-700">
+                            <summary class="font-bold text-slate-200 text-sm cursor-pointer">Heartbeat Payload Generator SQL Template</summary>
+                            <p class="text-xs text-slate-400 mt-2 italic">Generates input matching this tool's expected format. Replace <code>&lt;GG_HEARTBEAT_HISTORY_VIEW&gt;</code> with your GoldenGate heartbeat history table/view.</p>
+                            <div class="code-wrap">
+                                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                                <pre class="code-block">SELECT
+  'Incoming Heartbeat Timestamp ............: ' || TO_CHAR(incoming_heartbeat_ts, 'YYYY-MM-DD HH24:MI:SSxFF') || CHR(10) ||
+  'Incoming Extract ........................: ' || incoming_extract || CHR(10) ||
+  'Incoming Routing Path ...................: ' || incoming_routing_path || CHR(10) ||
+  'Incoming Replicat .......................: ' || incoming_replicat || CHR(10) ||
+  'Extract Lag .............................: ' ||
+    (EXTRACT(DAY FROM (incoming_extract_ts - incoming_heartbeat_ts)) * 86400 +
+     EXTRACT(HOUR FROM (incoming_extract_ts - incoming_heartbeat_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (incoming_extract_ts - incoming_heartbeat_ts)) * 60 +
+     EXTRACT(SECOND FROM (incoming_extract_ts - incoming_heartbeat_ts))) || CHR(10) ||
+  'Data Pump Read Lag ......................: ' ||
+    (EXTRACT(DAY FROM (incoming_routing_ts - incoming_extract_ts)) * 86400 +
+     EXTRACT(HOUR FROM (incoming_routing_ts - incoming_extract_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (incoming_routing_ts - incoming_extract_ts)) * 60 +
+     EXTRACT(SECOND FROM (incoming_routing_ts - incoming_extract_ts))) || CHR(10) ||
+  'Replicat Read Lag .......................: ' ||
+    (EXTRACT(DAY FROM (incoming_replicat_ts - incoming_routing_ts)) * 86400 +
+     EXTRACT(HOUR FROM (incoming_replicat_ts - incoming_routing_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (incoming_replicat_ts - incoming_routing_ts)) * 60 +
+     EXTRACT(SECOND FROM (incoming_replicat_ts - incoming_routing_ts))) || CHR(10) ||
+  'Replicat Apply Lag ......................: ' ||
+    (EXTRACT(DAY FROM (heartbeat_received_ts - incoming_replicat_ts)) * 86400 +
+     EXTRACT(HOUR FROM (heartbeat_received_ts - incoming_replicat_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (heartbeat_received_ts - incoming_replicat_ts)) * 60 +
+     EXTRACT(SECOND FROM (heartbeat_received_ts - incoming_replicat_ts))) || CHR(10) ||
+  'Total Lag ...............................: ' ||
+    (EXTRACT(DAY FROM (heartbeat_received_ts - incoming_heartbeat_ts)) * 86400 +
+     EXTRACT(HOUR FROM (heartbeat_received_ts - incoming_heartbeat_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (heartbeat_received_ts - incoming_heartbeat_ts)) * 60 +
+     EXTRACT(SECOND FROM (heartbeat_received_ts - incoming_heartbeat_ts))) || CHR(10) ||
+  'System Lag ..............................: ' ||
+    (EXTRACT(DAY FROM (heartbeat_timestamp - incoming_heartbeat_ts)) * 86400 +
+     EXTRACT(HOUR FROM (heartbeat_timestamp - incoming_heartbeat_ts)) * 3600 +
+     EXTRACT(MINUTE FROM (heartbeat_timestamp - incoming_heartbeat_ts)) * 60 +
+     EXTRACT(SECOND FROM (heartbeat_timestamp - incoming_heartbeat_ts))) AS payload
+FROM &lt;GG_HEARTBEAT_HISTORY_VIEW&gt;
+ORDER BY incoming_heartbeat_ts DESC
+FETCH FIRST 1 ROW ONLY;</pre>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <footer class="border-t border-slate-800 pt-4 text-center text-xs text-slate-500">
+            Oracle GoldenGate MA Diagnostic Triage Engine (Community Edition) &bull; Runs locally in your browser &bull; Verify all SQL and operational steps against your own environment before execution.
+        </footer>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'oggTriagePublicSettings_v1';
+
+        const defaultSettings = {
+            streamsPoolSize: '32 GB Total (Example)',
+            repMemAlloc: 'REP_MAIN: 8 GB\nREP_TGT: 8 GB\nREP_01 to REP_08: 2 GB each',
+            otherNotes: 'Set values matching your target database & change policy'
+        };
+
+        const payloads = {
+            sludge: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 5.000000
+Data Pump Read Lag ......................: 2.000000
+Replicat Read Lag .......................: 850.000000
+Replicat Apply Lag ......................: 143.000000
+Total Lag ...............................: 1000.000000
+System Lag ..............................: 1005.000000`,
+            barrier: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 2.000000
+Data Pump Read Lag ......................: 2.000000
+Replicat Read Lag .......................: 4100.000000
+Replicat Apply Lag ......................: 1200.000000
+Total Lag ...............................: 5304.000000
+System Lag ..............................: 5310.000000`,
+            brickwall: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 0.000000
+Data Pump Read Lag ......................: 0.000000
+Replicat Read Lag .......................: 0.000000
+Replicat Apply Lag ......................: 0.000000
+Total Lag ...............................: 15.000000
+System Lag ..............................: 10800.000000`,
+            network: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 2.000000
+Data Pump Read Lag ......................: 950.000000
+Replicat Read Lag .......................: 3.000000
+Replicat Apply Lag ......................: 2.000000
+Total Lag ...............................: 957.000000
+System Lag ..............................: 960.000000`,
+            source: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 1500.000000
+Data Pump Read Lag ......................: 2.000000
+Replicat Read Lag .......................: 1.000000
+Replicat Apply Lag ......................: 1.000000
+Total Lag ...............................: 1505.000000
+System Lag ..............................: 1510.000000`,
+            phantom: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 1.000000
+Data Pump Read Lag ......................: 1.000000
+Replicat Read Lag .......................: 2.000000
+Replicat Apply Lag ......................: 1.000000
+Total Lag ...............................: 3600.000000
+System Lag ..............................: 3605.000000`,
+            healthy: `Incoming Heartbeat Timestamp ............: 2026-06-22 18:00:00.000000
+Incoming Extract ........................: EXT_SRC1
+Incoming Routing Path ...................: ogg-src01.example.com:7809:src01_to_tgt01
+Incoming Replicat .......................: REP_MAIN
+Extract Lag .............................: 2.000000
+Data Pump Read Lag ......................: 1.000000
+Replicat Read Lag .......................: 1.000000
+Replicat Apply Lag ......................: 1.000000
+Total Lag ...............................: 5.000000
+System Lag ..............................: 6.000000`
+        };
+
+        let barChartInst = null;
+        let donutChartInst = null;
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function sanitizeIdent(value, fallback) {
+            const cleaned = String(value ?? '').trim().replace(/[^A-Za-z0-9_$#.-]/g, '');
+            return cleaned || fallback;
+        }
+
+        function safePct(part, total) {
+            if (!total || total <= 0) return '0.0';
+            return ((part / total) * 100).toFixed(1);
+        }
+
+        function makeCodeBlock(sqlText) {
+            return `<div class="code-wrap"><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre class="code-block">${escapeHtml(sqlText)}</pre></div>`;
+        }
+
+        function copyCode(btn) {
+            const pre = btn.parentElement.querySelector('pre');
+            if (!pre) return;
+            const text = pre.innerText;
+            const markCopied = () => {
+                const orig = btn.innerText;
+                btn.innerText = 'Copied!';
+                setTimeout(() => { btn.innerText = orig; }, 1400);
+            };
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(markCopied).catch(() => fallbackCopy(text, markCopied));
+            } else {
+                fallbackCopy(text, markCopied);
+            }
+        }
+
+        function fallbackCopy(text, cb) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                cb();
+            } catch (e) {
+                // Ignore clipboard failures
+            }
+            document.body.removeChild(ta);
+        }
+
+        // --- Settings Management ---
+        function readStoredSettings() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                return raw ? Object.assign({}, defaultSettings, JSON.parse(raw)) : Object.assign({}, defaultSettings);
+            } catch (e) {
+                return Object.assign({}, defaultSettings);
+            }
+        }
+
+        function loadSettings() {
+            const config = readStoredSettings();
+            document.getElementById('inputStreamsPool').value = config.streamsPoolSize;
+            document.getElementById('inputRepMem').value = config.repMemAlloc;
+            document.getElementById('inputOtherNotes').value = config.otherNotes;
+
+            let html = `<span class="text-sky-400 font-bold">STREAMS POOL:</span> ${escapeHtml(config.streamsPoolSize)}<br>`;
+            const memLines = String(config.repMemAlloc || '').split('\n').map(l => l.trim()).filter(Boolean);
+            if (memLines.length > 0) {
+                html += `<span class="text-sky-400 font-bold">MEM LIMITS:</span><br>`;
+                memLines.forEach(line => {
+                    html += `<span class="text-slate-400">${escapeHtml(line)}</span><br>`;
+                });
+            }
+            if (config.otherNotes && config.otherNotes.trim()) {
+                html += `<span class="text-amber-400 font-bold mt-1 inline-block">NOTE:</span> <span class="text-slate-300">${escapeHtml(config.otherNotes)}</span>`;
+            }
+            document.getElementById('configDisplay').innerHTML = html;
+        }
+
+        function openSettings() {
+            document.getElementById('settingsModal').classList.remove('hidden');
+        }
+
+        function closeSettings() {
+            document.getElementById('settingsModal').classList.add('hidden');
+        }
+
+        function saveSettings() {
+            const config = {
+                streamsPoolSize: document.getElementById('inputStreamsPool').value.trim() || defaultSettings.streamsPoolSize,
+                repMemAlloc: document.getElementById('inputRepMem').value.trim() || defaultSettings.repMemAlloc,
+                otherNotes: document.getElementById('inputOtherNotes').value.trim()
+            };
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+            } catch (e) {
+                // Local storage disabled or blocked
+            }
+            loadSettings();
+            closeSettings();
+        }
+
+        function resetSettings() {
+            try {
+                localStorage.removeItem(STORAGE_KEY);
+            } catch (e) {
+                // Ignore
+            }
+            loadSettings();
+        }
+
+        window.addEventListener('DOMContentLoaded', loadSettings);
+
+        // --- UI Toggles ---
+        function loadScenario() {
+            const val = document.getElementById('scenarioSelector').value;
+            if (val && payloads[val]) {
+                document.getElementById('alertInput').value = payloads[val];
+            }
+        }
+
+        function toggleRuleAnatomy() {
+            document.getElementById('ruleAnatomyContainer').classList.toggle('hidden');
+        }
+
+        function toggleDeepDive() {
+            const container = document.getElementById('deepDiveContainer');
+            container.style.display = (container.style.display === 'none' || container.style.display === '') ? 'block' : 'none';
+        }
+
+        // --- Parsers ---
+        function extractValue(text, regex) {
+            const match = text.match(regex);
+            if (!match) return 0;
+            const parsed = parseFloat(match[1]);
+            return Number.isFinite(parsed) ? parsed : 0;
+        }
+
+        function extractString(text, regex) {
+            const match = text.match(regex);
+            return match ? match[1].trim() : 'UNKNOWN';
+        }
+
+        // --- Charts ---
+        function renderAdvancedCharts(ext, pump, read, apply) {
+            const fallback = document.getElementById('chartFallback');
+            const grid = document.getElementById('chartGrid');
+            if (typeof Chart === 'undefined') {
+                fallback.classList.remove('hidden');
+                grid.classList.add('hidden');
+                return;
+            }
+            fallback.classList.add('hidden');
+            grid.classList.remove('hidden');
+
+            const barCtx = document.getElementById('barChart').getContext('2d');
+            const donutCtx = document.getElementById('doughnutChart').getContext('2d');
+
+            if (barChartInst) barChartInst.destroy();
+            if (donutChartInst) donutChartInst.destroy();
+
+            const dataValues = [ext, pump, read, apply].map(v => Math.max(0, v));
+            const positiveVals = dataValues.filter(v => v > 0);
+            const maxVal = positiveVals.length ? Math.max(...positiveVals) : 0;
+            const minPos = positiveVals.length ? Math.min(...positiveVals) : 0;
+            const useLog = maxVal > 1000 && minPos > 0 && (maxVal / minPos) >= 10;
+
+            document.getElementById('barChartTitle').innerText = useLog
+                ? 'Component Lag (Seconds — Logarithmic Scale)'
+                : 'Component Lag (Seconds — Linear Scale)';
+
+            const colors = ['rgba(234, 179, 8, 0.85)', 'rgba(14, 165, 233, 0.85)', 'rgba(249, 115, 22, 0.85)', 'rgba(34, 197, 94, 0.85)'];
+            const borderColors = ['rgb(202, 138, 4)', 'rgb(2, 132, 199)', 'rgb(194, 65, 12)', 'rgb(21, 128, 61)'];
+            const labels = ['Extract', 'Network / Pump', 'Queue (Read)', 'DB (Apply)'];
+
+            const gExt = barCtx.createLinearGradient(0, 0, 0, 260); gExt.addColorStop(0, colors[0]); gExt.addColorStop(1, 'rgba(234,179,8,0.12)');
+            const gNet = barCtx.createLinearGradient(0, 0, 0, 260); gNet.addColorStop(0, colors[1]); gNet.addColorStop(1, 'rgba(14,165,233,0.12)');
+            const gRead = barCtx.createLinearGradient(0, 0, 0, 260); gRead.addColorStop(0, colors[2]); gRead.addColorStop(1, 'rgba(249,115,22,0.12)');
+            const gApp = barCtx.createLinearGradient(0, 0, 0, 260); gApp.addColorStop(0, colors[3]); gApp.addColorStop(1, 'rgba(34,197,94,0.12)');
+
+            barChartInst = new Chart(barCtx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Lag (s)',
+                        data: dataValues,
+                        backgroundColor: [gExt, gNet, gRead, gApp],
+                        borderColor: borderColors,
+                        borderWidth: 1,
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => ` ${ctx.raw.toFixed(2)}s`
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            type: useLog ? 'logarithmic' : 'linear',
+                            beginAtZero: !useLog,
+                            min: useLog ? 0.5 : 0,
+                            grid: { color: 'rgba(255,255,255,0.06)' },
+                            ticks: { color: '#cbd5e1' }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: '#cbd5e1', font: { size: 11 } }
+                        }
+                    }
+                }
+            });
+
+            const sum = dataValues.reduce((a, b) => a + b, 0);
+            donutChartInst = new Chart(donutCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: sum === 0 ? ['Stalled / No Hop Data'] : labels,
+                    datasets: [{
+                        data: sum === 0 ? [1] : dataValues,
+                        backgroundColor: sum === 0 ? ['rgba(100, 116, 139, 0.5)'] : colors,
+                        borderColor: '#0f172a',
+                        borderWidth: 2,
+                        hoverOffset: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '68%',
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: ctx => {
+                                    if (sum === 0) return ' N/A (All hops are 0s)';
+                                    const pct = ((ctx.raw / sum) * 100).toFixed(1);
+                                    return ` ${ctx.label}: ${ctx.raw.toFixed(2)}s (${pct}%)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // --- Classic 3-Platter Stacked Disk Oracle DB Icon (Pure CSS) ---
+        function getOracleDbIcon(overlayIcon = '', opacityClass = '') {
+            return `
+            <div class="relative w-16 h-20 flex flex-col items-center justify-center ${opacityClass}">
+                <div class="flex flex-col items-center -space-y-[0.85rem] mt-1">
+                    <div class="relative w-16 h-7 z-30">
+                        <div class="absolute top-[8px] w-16 h-5 bg-gradient-to-r from-[#5a0000] via-[#e60000] to-[#5a0000] rounded-b-[50%] border-b border-x border-[#330000] shadow-[0_4px_5px_rgba(0,0,0,0.6)]"></div>
+                        <div class="absolute top-0 w-16 h-5 bg-gradient-to-br from-[#ff6666] to-[#cc0000] rounded-[50%] border border-[#ff9999]"></div>
+                    </div>
+                    <div class="relative w-16 h-7 z-20">
+                        <div class="absolute top-[8px] w-16 h-5 bg-gradient-to-r from-[#5a0000] via-[#e60000] to-[#5a0000] rounded-b-[50%] border-b border-x border-[#330000] shadow-[0_4px_5px_rgba(0,0,0,0.6)]"></div>
+                        <div class="absolute top-0 w-16 h-5 bg-gradient-to-br from-[#e60000] to-[#a30000] rounded-[50%] border border-[#ff4d4d]"></div>
+                    </div>
+                    <div class="relative w-16 h-7 z-10">
+                        <div class="absolute top-[8px] w-16 h-5 bg-gradient-to-r from-[#5a0000] via-[#e60000] to-[#5a0000] rounded-b-[50%] border-b border-x border-[#330000] shadow-[0_4px_5px_rgba(0,0,0,0.6)]"></div>
+                        <div class="absolute top-0 w-16 h-5 bg-gradient-to-br from-[#e60000] to-[#a30000] rounded-[50%] border border-[#ff4d4d]"></div>
+                    </div>
+                </div>
+                ${overlayIcon ? `<div class="absolute -bottom-2 -right-3 text-3xl z-40 drop-shadow-xl animate-bounce">${overlayIcon}</div>` : ''}
+            </div>`;
+        }
+
+        function getAdvancedVisual(scenarioType) {
+            let srcState = 'threat-healthy', netSpeed = 'packet-fast', poolState = 'threat-info', poolText = 'ACTIVE';
+            let applySpeed = 'packet-fast', tgtState = 'threat-healthy', tgtText = 'TARGET DB', srcText = 'SOURCE DB';
+            let title = '', bgColor = '', srcIconOverlay = '', tgtIconOverlay = '';
+
+            if (scenarioType === 'sludge') {
+                title = '&#9888;&#65039; Warning: The Sludge (Waiting on Memory)';
+                bgColor = 'border-orange-500/30';
+                poolState = 'threat-warning text-orange-400';
+                poolText = '100% FULL';
+                applySpeed = 'packet-slow';
+                tgtState = 'threat-warning text-orange-400';
+            } else if (scenarioType === 'barrier') {
+                title = '&#128679; Critical: Barrier Transaction';
+                bgColor = 'border-rose-500/30';
+                poolState = 'threat-critical text-rose-400';
+                poolText = 'BACKLOG';
+                applySpeed = 'packet-stopped';
+                tgtState = 'threat-critical text-rose-400';
+                tgtIconOverlay = '&#9881;&#65039;';
+                tgtText = 'BARRIER';
+            } else if (scenarioType === 'brickwall') {
+                title = '&#128680; Critical: Brick Wall (Stall) or Massive Churn';
+                bgColor = 'border-red-500/30';
+                poolState = 'threat-critical text-red-400';
+                poolText = 'LOCKED?';
+                applySpeed = 'packet-stopped';
+                netSpeed = 'packet-stopped';
+                tgtState = 'text-slate-600 border-slate-600';
+                tgtIconOverlay = '&#10060;';
+                tgtText = 'HALTED?';
+            } else if (scenarioType === 'phantom') {
+                title = '&#128123; Critical: Phantom Lag (Seed Job Stall)';
+                bgColor = 'border-fuchsia-500/30';
+                srcState = 'threat-critical text-fuchsia-400';
+                srcText = 'JOB STALLED';
+                srcIconOverlay = '&#128721;';
+                poolState = 'threat-healthy';
+            } else if (scenarioType === 'network') {
+                title = '&#128225; Warning: Network / Disk Bottleneck';
+                bgColor = 'border-sky-500/30';
+                netSpeed = 'packet-slow';
+                poolState = 'threat-info';
+                poolText = 'WAITING';
+            } else if (scenarioType === 'source') {
+                title = '&#9888;&#65039; Warning: Source Extract Delay';
+                bgColor = 'border-yellow-500/30';
+                srcState = 'threat-warning text-yellow-400';
+                srcText = 'EXT WAIT';
+                srcIconOverlay = '&#128012;';
+                netSpeed = 'packet-slow';
+            } else {
+                title = '&#9989; Healthy Pipeline Flow';
+                bgColor = 'border-green-500/30';
+            }
+
+            const tgtOpacityClass = tgtState.includes('slate-600') ? 'opacity-50 grayscale' : '';
+
+            return `
+            <div class="bg-slate-900 p-6 rounded-xl border ${bgColor} mb-8 shadow-lg">
+                <h4 class="font-bold mb-8 uppercase tracking-wider text-sm flex items-center gap-2 text-white">${title}</h4>
+                <div class="flex flex-col md:flex-row items-center justify-between relative gap-4 md:gap-0">
+                    <div class="flex flex-col items-center shrink-0">
+                        <div class="server-node ${srcState} mb-2">${getOracleDbIcon(srcIconOverlay)}</div>
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">${srcText}</span>
+                    </div>
+
+                    <div class="data-track hidden md:block">
+                        <div class="packet text-sky-400 ${netSpeed}"></div>
+                        <div class="packet text-sky-400 ${netSpeed}" style="animation-delay: 0.55s"></div>
+                        ${scenarioType === 'network' ? '<span class="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] text-sky-300 font-bold bg-slate-800 px-2 py-0.5 border border-sky-500 rounded whitespace-nowrap">TRANSIT WAIT</span>' : ''}
+                    </div>
+
+                    <div class="flex flex-col items-center relative shrink-0">
+                        <div class="server-node ${poolState} mb-2">
+                            <span class="node-icon">${scenarioType === 'brickwall' ? '&#129521;' : (scenarioType === 'sludge' ? '&#9203;' : '&#128229;')}</span>
+                            ${poolText !== 'ACTIVE' ? `<div class="absolute -top-3 -right-5 bg-slate-800 text-white text-[10px] font-black px-2 py-0.5 rounded-full border border-current shadow-lg z-20 whitespace-nowrap">${poolText}</div>` : ''}
+                        </div>
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">QUEUE (READ)</span>
+                    </div>
+
+                    <div class="data-track hidden md:block">
+                        <div class="packet text-orange-400 ${applySpeed}"></div>
+                        <div class="packet text-orange-400 ${applySpeed}" style="animation-delay: 0.55s"></div>
+                        ${scenarioType === 'sludge' || scenarioType === 'barrier' ? '<span class="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] text-orange-300 font-bold bg-slate-800 px-2 py-0.5 border border-orange-500 rounded whitespace-nowrap">CHURNING...</span>' : ''}
+                    </div>
+
+                    <div class="flex flex-col items-center shrink-0">
+                        <div class="server-node ${tgtState} mb-2">${getOracleDbIcon(tgtIconOverlay, tgtOpacityClass)}</div>
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">${tgtText}</span>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        // --- Full 3-Part Deep Dive Explanations ---
+        function getDeepDiveHtml(scenarioType, totalLag, readLag, applyLag, systemLag, extLag, pumpLag) {
+            const flightStr = totalLag.toFixed(0);
+            const staleStr = systemLag.toFixed(0);
+            const readPct = safePct(readLag, totalLag);
+            const applyPct = safePct(applyLag, totalLag);
+            const pumpPct = safePct(pumpLag, totalLag);
+            const extPct = safePct(extLag, totalLag);
+            const sumHopsStr = (extLag + pumpLag + readLag + applyLag).toFixed(0);
+            const srcToDiskStr = (extLag + pumpLag).toFixed(0);
+            const driftStr = (systemLag - totalLag).toFixed(0);
+
+            if (scenarioType === 'sludge') {
+                return `
+                    <h4 class="text-orange-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: The "Waiting on Memory" Sludge</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Explaining the 70% Logic</strong>
+                            When a "WAITING ON MEMORY" issue is triggered by Replicat Read Lag exceeding 70% of Total Lag, we are looking at queue backpressure between the OS trail files and the target database's Streams Pool.<br><br>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>The Trail File:</strong> The heartbeat record arrives on the target server's disk via the Distribution/Receiver Service.</li>
+                                <li><strong>The Receiver (Read):</strong> The Replicat reads records from disk and queues them as Logical Change Records (LCRs) in target SGA Streams Pool memory.</li>
+                                <li><strong>The Apply Server:</strong> Database apply workers pull LCRs from the Streams Pool and execute SQL against the target tables.</li>
+                            </ul>
+                            <br>If apply workers hit slow, unoptimized DML (for example, missing indexes or stale statistics triggering Full Table Scans), they drain the Streams Pool far slower than records arrive. Once the pool hits its allocated limit, the database forces the Receiver into a <code>WAITING ON MEMORY</code> state, halting reads from disk so Read Lag dominates total flight time.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>System Lag (${staleStr}s) &amp; Total Lag (${flightStr}s):</strong> Nearly identical values indicate the pipeline has not hard-stopped; it is actively committing records, just very slowly.</li>
+                                <li><strong>Extract (${extLag.toFixed(0)}s) &amp; Data Pump Read Lag (${pumpLag.toFixed(0)}s):</strong> The source and network delivered the heartbeat to the target disk in ${srcToDiskStr}s.</li>
+                                <li><strong>Replicat Apply Lag (${applyLag.toFixed(0)}s):</strong> Represents database execution time (${applyPct}% of total flight time) once the record entered memory.</li>
+                                <li><strong>Replicat Read Lag (${readLag.toFixed(0)}s):</strong> Spent ${readPct}% of total end-to-end delay sitting on the target disk waiting for memory space to clear. Confirm via <code>V$GG_APPLY_RECEIVER</code> and <code>V$STREAMS_POOL_STATISTICS</code>.</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "WAITING ON MEMORY"</strong>
+                            <span class="text-orange-300 font-bold">Example A: "Heavy Sludge" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 mb-4 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 3,500s | System Lag: 3,510s</li>
+                                <li>Extract / Pump Lag: 5s</li>
+                                <li>Replicat Apply Lag: 495s (DB churning slowly)</li>
+                                <li>Replicat Read Lag: 3,000s (~86% of Total — waiting for memory to drain)</li>
+                            </ul>
+                            <span class="text-orange-300 font-bold">Example B: "Sudden Memory Choke" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 1,200s | System Lag: 1,205s</li>
+                                <li>Extract / Pump Lag: 10s</li>
+                                <li>Replicat Apply Lag: 40s (execution plans fine)</li>
+                                <li>Replicat Read Lag: 1,150s (~96% of Total — unannounced bulk load saturated pool)</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            if (scenarioType === 'brickwall') {
+                return `
+                    <h4 class="text-red-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: The Brick Wall / Massive Churn</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Hard Stop vs. Active Processing</strong>
+                            A large System Lag (${staleStr}s) paired with very low hop lag means no new heartbeat has finished committing recently. This pattern has two very different causes:
+                            <ul class="list-disc pl-5 mt-2 space-y-1.5">
+                                <li><strong>Dead Stop (Lock / ABEND):</strong> An application session holds a blocking lock on a target row, or the Replicat process has ABENDED (e.g., <code>ORA-00001</code>, missing table, space error).</li>
+                                <li><strong>Active Long-Running Churn:</strong> The Replicat is healthy and executing one massive transaction or batch (often unindexed updates/deletes). No new heartbeat can commit past it until it finishes, so staleness climbs steadily.</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>System Lag (${staleStr}s):</strong> Current data staleness (target clock minus last heartbeat birth time). It keeps climbing while nothing new completes.</li>
+                                <li><strong>Total Lag (${flightStr}s):</strong> Flight time of the <em>last completed</em> heartbeat. It stays frozen until the next heartbeat commits.</li>
+                                <li><strong>Drift (${driftStr}s):</strong> System Lag has drifted ${driftStr} seconds beyond Total Lag. Check <code>TOTAL_MESSAGES_APPLIED</code> in <code>V$GG_APPLY_SERVER</code> twice before taking restart actions. If messages are advancing, let the current transaction finish and gather table statistics for the next run.</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "THE BRICK WALL"</strong>
+                            <span class="text-red-300 font-bold">Example A: "Active Massive Transaction" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 mb-4 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 15s (frozen at last completed heartbeat)</li>
+                                <li>System Lag: 10,800s (3 hours behind and rising)</li>
+                                <li>V$GG_APPLY_SERVER: TOTAL_MESSAGES_APPLIED keeps incrementing</li>
+                            </ul>
+                            <span class="text-red-300 font-bold">Example B: "Application Lock / ABENDED Process" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 12s (frozen)</li>
+                                <li>System Lag: 14,400s (4 hours behind)</li>
+                                <li>V$GG_APPLY_SERVER: frozen / no session, or OGG status = ABENDED</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            if (scenarioType === 'barrier') {
+                return `
+                    <h4 class="text-rose-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: The Barrier Transaction</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Sequential Forcing</strong>
+                            Parallel/Integrated Replicat usually applies independent transactions across multiple workers concurrently. However, when DDL or a transaction with heavy cross-dependencies enters the stream, the coordinator may execute it as a <strong>barrier transaction</strong>—forcing other apply workers to wait until it commits.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>Replicat Apply Lag (${applyLag.toFixed(0)}s — ${applyPct}%):</strong> Execution time spent chewing through the slow transaction inside the target database.</li>
+                                <li><strong>Replicat Read Lag (${readLag.toFixed(0)}s — ${readPct}%):</strong> Subsequent trail records backing up on disk while workers wait for the barrier to clear.</li>
+                            </ul>
+                            <br>Both metrics exceed 20% of Total Lag simultaneously, pointing to execution contention holding up the parallel queue.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "BARRIER TRANSACTIONS"</strong>
+                            <span class="text-rose-300 font-bold">Example A: "Unindexed Bulk Delete / Update" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 5,304s | System Lag: 5,310s</li>
+                                <li>Replicat Apply Lag: 1,200s (~23% — slow FTS row operations)</li>
+                                <li>Replicat Read Lag: 4,100s (~77% — downstream queue waiting)</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            if (scenarioType === 'phantom') {
+                return `
+                    <h4 class="text-fuchsia-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: Phantom Lag (Heartbeat Seed Stall)</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Timestamp Starvation</strong>
+                            Automatic heartbeat monitoring relies on a source-side job (commonly <code>DBMS_SCHEDULER</code> updating <code>GG_HEARTBEAT_SEED</code>) injecting fresh timestamps. If that job fails, pauses, or gets blocked, normal application traffic may still replicate fine while the heartbeat timestamp grows stale.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>Total Lag (${flightStr}s):</strong> Measured from source birth timestamp to target commit timestamp.</li>
+                                <li><strong>Sum of Hops (${sumHopsStr}s):</strong> Extract (${extLag.toFixed(0)}s) + Pump (${pumpLag.toFixed(0)}s) + Read (${readLag.toFixed(0)}s) + Apply (${applyLag.toFixed(0)}s) explains less than 10% of Total Lag.</li>
+                            </ul>
+                            <br>This mismatch suggests the physical pipeline moved quickly once the heartbeat entered Extract, or timestamps/clocks are skewed between source and target hosts.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "PHANTOM LAG"</strong>
+                            <span class="text-fuchsia-300 font-bold">Example A: "Stopped Heartbeat Scheduler Job" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 mb-4 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 3,600s (matches missed job window)</li>
+                                <li>Sum of Pipeline Hops: 5s</li>
+                            </ul>
+                            <span class="text-fuchsia-300 font-bold">Example B: "NTP / Clock Skew" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: fixed constant offset (e.g., 3,600s TZ mismatch)</li>
+                                <li>Sum of Pipeline Hops: &lt; 10s</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            if (scenarioType === 'network') {
+                return `
+                    <h4 class="text-sky-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: Network &amp; Distribution Bottleneck</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Transit Gap</strong>
+                            GoldenGate MA decouples capture from apply through the Distribution Service (source) and Receiver Service (target). Data is read from local source trails, sent over TCP/TLS, and written to target trails. Packet loss, bandwidth saturation, firewall drops, or a full target trail filesystem will stall this hop.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>Data Pump Read Lag (${pumpLag.toFixed(0)}s):</strong> Accounts for ${pumpPct}% of Total Lag (${flightStr}s).</li>
+                                <li><strong>Extract / Read / Apply:</strong> Comparatively fast, isolating the bottleneck strictly to trail shipping and remote disk writes.</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "TRANSIT BLOCKS"</strong>
+                            <span class="text-sky-300 font-bold">Example A: "Network Drop / Firewall Timeout" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 mb-4 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 2,000s | Data Pump Read Lag: 1,990s</li>
+                                <li>Other hops: &lt; 5s</li>
+                            </ul>
+                            <span class="text-sky-300 font-bold">Example B: "Full Target Trail Filesystem" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 5,000s | Data Pump Read Lag: 4,980s</li>
+                                <li>Target trail mount usage: 100%</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            if (scenarioType === 'source') {
+                return `
+                    <h4 class="text-yellow-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: Source Database Bottleneck</h4>
+                    <div class="space-y-6 text-sm text-slate-300 leading-relaxed">
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Capture Struggles</strong>
+                            Extract reads committed changes from online/archived redo logs, buffers open transactions in memory (spilling to disk cache when oversized), and writes local trail files. Storage latency on redo/archive logs, logmining bottlenecks, or massive open transactions can stall Extract before data ever hits the network.
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                            <ul class="list-disc pl-5 space-y-1.5">
+                                <li><strong>Extract Lag (${extLag.toFixed(0)}s):</strong> Accounts for ${extPct}% of Total Lag (${flightStr}s), isolating the delay to the source database and Extract tier.</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "CAPTURE BLOCKS"</strong>
+                            <span class="text-yellow-300 font-bold">Example A: "Redo / Archive Log I/O Wait" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 mb-4 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 1,500s | Extract Lag: 1,490s</li>
+                                <li>Other hops: &lt; 5s</li>
+                            </ul>
+                            <span class="text-yellow-300 font-bold">Example B: "Long-Running Open Transaction Spill" Signature</span>
+                            <ul class="list-disc pl-5 mt-1 text-xs font-mono bg-slate-800 p-3 rounded space-y-0.5">
+                                <li>Total Lag: 4,000s | Extract Lag: 3,900s</li>
+                                <li>Extract report / cache stats show heavy temp disk spill</li>
+                            </ul>
+                        </div>
+                    </div>`;
+            }
+
+            return `
+                <h4 class="text-green-400 font-bold mb-4 uppercase tracking-widest text-base">Deep Dive: Healthy Pipeline</h4>
+                <div class="space-y-4 text-sm text-slate-300 leading-relaxed">
+                    <div>
+                        <strong class="text-white block mb-2 pb-1 border-b border-slate-700">1. The Anatomy of the Delay: Smooth Flow</strong>
+                        Changes are flowing steadily from Source Redo Logs &rarr; Extract &rarr; Distribution Path &rarr; Target Receiver / Queue &rarr; Target Database without severe backpressure.
+                    </div>
+                    <div>
+                        <strong class="text-white block mb-2 pb-1 border-b border-slate-700">2. Deconstructing Your Specific Payload</strong>
+                        Total Lag is ${flightStr}s (Extract: ${extLag.toFixed(1)}s, Pump: ${pumpLag.toFixed(1)}s, Read: ${readLag.toFixed(1)}s, Apply: ${applyLag.toFixed(1)}s). No single hop breaches triage warning thresholds.
+                    </div>
+                    <div>
+                        <strong class="text-white block mb-2 pb-1 border-b border-slate-700">3. Example Signatures of "NORMAL OPERATIONS"</strong>
+                        Consistent single-digit total lag and minimal drift between System Lag and Total Lag.
+                    </div>
+                </div>`;
+        }
+
+        // --- Main Analysis Engine ---
+        function analyzeLag() {
+            try {
+                const input = document.getElementById('alertInput').value;
+                document.getElementById('resultsContainer').style.display = 'block';
+
+                const extLag = extractValue(input, /Extract Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+                const pumpLag = extractValue(input, /Data Pump Read Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+                const readLag = extractValue(input, /Replicat Read Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+                const applyLag = extractValue(input, /Replicat Apply Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+                const totalLag = extractValue(input, /Total Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+                const systemLag = extractValue(input, /System Lag\s*\.*\s*:\s*(-?[\d\.]+)/i);
+
+                const extName = sanitizeIdent(extractString(input, /Incoming Extract\s*\.*\s*:\s*(.+)/i), '<EXTRACT_NAME>');
+                const repName = sanitizeIdent(extractString(input, /Incoming Replicat\s*\.*\s*:\s*(.+)/i), '<REPLICAT_NAME>');
+                const routingPathRaw = extractString(input, /Incoming Routing Path\s*\.*\s*:\s*(.+)/i);
+
+                let targetHost = '<TARGET_HOST>';
+                let routingPort = '<PORT>';
+                if (routingPathRaw.includes(':')) {
+                    const parts = routingPathRaw.split(':');
+                    if (parts.length >= 2) routingPort = sanitizeIdent(parts[1], '<PORT>');
+                    if (parts.length >= 3 && parts[2].includes('_to_')) {
+                        targetHost = sanitizeIdent(parts[2].split('_to_')[1], '<TARGET_HOST>');
+                    }
+                }
+
+                // Update metric cards
+                document.getElementById('m-ext').innerText = extLag.toFixed(2) + 's';
+                document.getElementById('m-net').innerText = pumpLag.toFixed(2) + 's';
+                document.getElementById('m-read').innerText = readLag.toFixed(2) + 's';
+                document.getElementById('m-apply').innerText = applyLag.toFixed(2) + 's';
+
+                document.getElementById('p-ext').innerText = safePct(extLag, totalLag) + '%';
+                document.getElementById('p-net').innerText = safePct(pumpLag, totalLag) + '%';
+                document.getElementById('p-read').innerText = safePct(readLag, totalLag) + '%';
+                document.getElementById('p-apply').innerText = safePct(applyLag, totalLag) + '%';
+
+                document.getElementById('parsedMeta').innerHTML = `
+                    <span class="bg-slate-800 border border-slate-700 px-2 py-0.5 rounded">Extract: ${escapeHtml(extName)}</span>
+                    <span class="bg-slate-800 border border-slate-700 px-2 py-0.5 rounded">Route: ${escapeHtml(routingPathRaw)}</span>
+                    <span class="bg-slate-800 border border-slate-700 px-2 py-0.5 rounded">Replicat: ${escapeHtml(repName)}</span>
+                `;
+
+                // Reset cards
+                document.querySelectorAll('.metric-card').forEach(el => {
+                    el.className = 'metric-card';
+                    const divs = el.querySelectorAll('div');
+                    if (divs[0]) divs[0].className = 'text-xs text-slate-400 uppercase';
+                    if (divs[1]) divs[1].className = 'text-lg font-bold text-white';
+                    if (divs[2]) divs[2].className = 'text-[10px] text-slate-400 mt-0.5';
+                });
+
+                document.getElementById('deepDiveContainer').style.display = 'none';
+
+                const lagDelta = systemLag - totalLag;
+                const sumOfHops = extLag + pumpLag + readLag + applyLag;
+
+                let diagnosisTitle = '';
+                let diagnosisSubtext = '';
+                let statusColor = '';
+                let actionHtml = '';
+                let visualScenario = '';
+
+                const highlightCard = (id, color) => {
+                    const card = document.getElementById(id);
+                    card.classList.add('ring-2', `ring-${color}-500/50`, `bg-${color}-900/20`);
+                    const divs = card.querySelectorAll('div');
+                    if (divs[0]) divs[0].className = `text-xs text-${color}-400 uppercase font-bold`;
+                    if (divs[1]) divs[1].className = `text-lg font-bold text-${color}-200`;
+                    if (divs[2]) divs[2].className = `text-[10px] text-${color}-300 mt-0.5 font-semibold`;
+                };
+
+                const statsSnippet = `SELECT DISTINCT object_owner, object_name
+FROM v$sql_plan
+WHERE sql_id = '&sql_id'
+  AND object_type LIKE '%TABLE%';
+
+EXEC DBMS_STATS.GATHER_TABLE_STATS(
+  ownname          => '<OWNER>',
+  tabname          => '<TABLE_NAME>',
+  estimate_percent => DBMS_STATS.AUTO_SAMPLE_SIZE, -- or 100 for critical/smaller tables
+  cascade          => TRUE,
+  degree           => DBMS_STATS.AUTO_DEGREE,
+  no_invalidate    => FALSE,
+  granularity      => 'ALL',
+  method_opt       => 'FOR ALL INDEXED COLUMNS SIZE 254'
+);`;
+
+                const activeSqlSnippet = `SELECT s.sid, s.serial#, s.username, s.program, s.last_call_et AS elapsed_seconds,
+       s.sql_id, s.event, q.sql_text
+FROM v$session s
+LEFT JOIN v$sql q ON s.sql_id = q.sql_id
+WHERE (s.sid IN (SELECT sid FROM v$gg_apply_server) OR LOWER(s.program) LIKE '%replicat%')
+  AND s.status = 'ACTIVE'
+ORDER BY s.last_call_et DESC;`;
+
+                // Rule 0: Phantom Lag
+                if (totalLag > 300 && sumOfHops < (totalLag * 0.10)) {
+                    visualScenario = 'phantom';
+                    statusColor = 'bg-fuchsia-500';
+                    diagnosisTitle = 'Phantom Lag (Seed Job Stall / Clock Skew)';
+                    diagnosisSubtext = `Total Lag is ${totalLag.toFixed(0)}s, but pipeline hops sum to only ${sumOfHops.toFixed(0)}s. Physical transit looks fast; inspect the source heartbeat generator and host clock sync.`;
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Check Source Database Heartbeat Seed Job</h4>
+                            <p class="text-sm text-slate-400">Verify on the SOURCE database that the scheduler job updating <code>GG_HEARTBEAT_SEED</code> is enabled and succeeding.</p>
+                            ${makeCodeBlock(`SELECT owner, job_name, state, last_start_date, next_run_date, failure_count
+FROM dba_scheduler_jobs
+WHERE UPPER(job_name) LIKE '%HEARTBEAT%' OR UPPER(job_name) LIKE '%GG%';`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Check Source DB Health &amp; NTP Clock Sync</h4>
+                            <p class="text-sm text-slate-400">Confirm the source DB was not frozen (archive destination full, checkpoint stall, backup lock) and compare OS UTC timestamps between source and target hosts.</p>
+                        </div>`;
+                }
+                // Rule 1: Brick Wall / Massive Churn
+                else if (systemLag > 1800 && lagDelta > 300) {
+                    visualScenario = 'brickwall';
+                    statusColor = 'bg-red-500';
+                    diagnosisTitle = 'CRITICAL: Pipeline Stalled (Brick Wall) or Massive Churn';
+                    diagnosisSubtext = `System Lag (${systemLag.toFixed(0)}s) has drifted ${lagDelta.toFixed(0)}s past Total Lag (${totalLag.toFixed(0)}s). The Replicat may be trapped on a barrier transaction, blocked by a lock, ABENDED, or chewing through a massive active transaction. Also check long-running transactions in the database and see if GATHER_STATS on the tables involved will help.`;
+                    highlightCard('card-apply', 'red');
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Check if Replicat is Actively Moving Messages</h4>
+                            <p class="text-sm text-slate-400">Run this query twice (30–60s apart) and watch <code>TOTAL_MESSAGES_APPLIED</code>. If it increases, Replicat is actively processing work.</p>
+                            ${makeCodeBlock(`SELECT SID, SERIAL#, APPLY_NAME, SERVER_ID, TRANSACTION_ID, DEP_TRANSACTION_ID,
+       TOTAL_ASSIGNED, TOTAL_MESSAGES_APPLIED, MESSAGE_SEQUENCE, STATE, APPLY_TIME
+FROM V$GG_APPLY_SERVER
+WHERE APPLY_NAME LIKE '%${repName}%'
+ORDER BY APPLY_NAME, SERVER_ID;`)}
+                            <div class="mt-3 p-3 bg-amber-900/40 border border-amber-500/50 rounded text-amber-100 text-xs sm:text-sm leading-relaxed">
+                                <strong class="text-amber-300">IMPORTANT:</strong> If messages are moving, <strong>do NOT stop or restart the Replicat</strong>. Identify the table involved and gather fresh statistics for the <em>next</em> execution—let the current execution finish and wait for it.
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Monitor DML Progress for the Table Involved</h4>
+                            <p class="text-sm text-slate-400">Track inserts, updates, deletes, and dependency waits on the active destination table:</p>
+                            ${makeCodeBlock(`SELECT APPLY_NAME, SERVER_ID, SOURCE_TABLE_NAME, LAST_UPDATE,
+       TOTAL_INSERTS, TOTAL_DELETES, TOTAL_UPDATES, WAIT_DEPENDENCIES
+FROM V$GOLDENGATE_TABLE_STATS
+WHERE DESTINATION_TABLE_NAME = UPPER('&table_name');`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">3. Check Long-Running SQL &amp; Consider Table Stats</h4>
+                            <p class="text-sm text-slate-400">Find the long-running apply SQL ID and evaluate whether stale statistics are causing a poor plan:</p>
+                            ${makeCodeBlock(activeSqlSnippet)}
+                            ${makeCodeBlock(statsSnippet)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">4. If Messages Are Frozen: Check Blocking Locks &amp; ABEND Status</h4>
+                            <p class="text-sm text-slate-400">If <code>TOTAL_MESSAGES_APPLIED</code> is flat, check for database blocking sessions and inspect the GoldenGate MA Web Console / report file for ABEND errors.</p>
+                            ${makeCodeBlock(`SELECT s.sid, s.serial#, s.username, s.program, s.sql_id, s.event,
+       s.blocking_session, b.username AS blocking_user, b.sql_id AS blocking_sql_id
+FROM v$session s
+JOIN v$session b ON s.blocking_session = b.sid
+WHERE s.sid IN (SELECT sid FROM v$gg_apply_server)
+   OR LOWER(s.program) LIKE '%replicat%';`)}
+                        </div>`;
+                }
+                // Rule 2: Barrier Transaction
+                else if (totalLag > 0 && applyLag > (totalLag * 0.20) && readLag > (totalLag * 0.20)) {
+                    visualScenario = 'barrier';
+                    statusColor = 'bg-rose-500';
+                    diagnosisTitle = 'CRITICAL: Barrier Transaction Detected';
+                    diagnosisSubtext = `Both Apply Lag (${applyLag.toFixed(0)}s, ${safePct(applyLag, totalLag)}%) and Read Lag (${readLag.toFixed(0)}s, ${safePct(readLag, totalLag)}%) are elevated. A slow transaction is likely stalling parallel apply workers and backing up the read queue.`;
+                    highlightCard('card-read', 'rose');
+                    highlightCard('card-apply', 'rose');
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Find the Active Replicat SQL_ID</h4>
+                            ${makeCodeBlock(activeSqlSnippet)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Check Apply Coordinator &amp; Dependency Waits</h4>
+                            ${makeCodeBlock(`SELECT SID, SERIAL#, STATE, TOTAL_WAIT_DEPS, APPLY_NAME
+FROM V$GG_APPLY_COORDINATOR;
+
+SELECT APPLY_NAME, SERVER_ID, SOURCE_TABLE_NAME, WAIT_DEPENDENCIES
+FROM V$GOLDENGATE_TABLE_STATS
+WHERE WAIT_DEPENDENCIES > 0;`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">3. Check Table Stats &amp; Refresh if Stale</h4>
+                            <p class="text-sm text-slate-400">Follow your team's change policy before gathering stats on busy tables.</p>
+                            ${makeCodeBlock(statsSnippet)}
+                        </div>`;
+                }
+                // Rule 3: Sludge / Waiting on Memory
+                else if (totalLag > 0 && readLag > (totalLag * 0.70)) {
+                    visualScenario = 'sludge';
+                    statusColor = 'bg-orange-500';
+                    diagnosisTitle = 'WARNING: Target Queue Backlog (Waiting on Memory)';
+                    diagnosisSubtext = `Replicat Read Lag accounts for ${safePct(readLag, totalLag)}% of total delay. Target DB execution may be draining the Streams Pool too slowly, forcing the receiver to pause reading from disk.`;
+                    highlightCard('card-read', 'orange');
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Confirm Receiver State &amp; Streams Pool Usage</h4>
+                            ${makeCodeBlock(`SELECT SID, SERIAL#, APPLY_NAME, STARTUP_TIME, STATE, CURRENT_POSITION
+FROM V$GG_APPLY_RECEIVER
+ORDER BY CURRENT_POSITION DESC;
+
+SELECT * FROM V$STREAMS_POOL_STATISTICS;`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Verify Apply Progress</h4>
+                            ${makeCodeBlock(`SELECT SID, SERIAL#, APPLY_NAME, SERVER_ID, TOTAL_MESSAGES_APPLIED, STATE, APPLY_TIME
+FROM V$GG_APPLY_SERVER
+WHERE APPLY_NAME LIKE '%${repName}%'
+ORDER BY SERVER_ID;`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">3. Identify Slow Apply SQL &amp; Evaluate Table Statistics</h4>
+                            ${makeCodeBlock(activeSqlSnippet)}
+                            ${makeCodeBlock(statsSnippet)}
+                        </div>`;
+                }
+                // Rule 4: Network / Distribution
+                else if (totalLag > 0 && pumpLag > (totalLag * 0.50)) {
+                    visualScenario = 'network';
+                    statusColor = 'bg-sky-500';
+                    diagnosisTitle = 'WARNING: Network or Target Storage Bottleneck';
+                    diagnosisSubtext = `Data Pump Read Lag accounts for ${safePct(pumpLag, totalLag)}% of total delay. Data is delayed in transit between source and target trails.`;
+                    highlightCard('card-net', 'sky');
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Test Network &amp; Receiver Port Reachability (From Source Host)</h4>
+                            ${makeCodeBlock(`ping -c 4 ${targetHost}
+nc -zv ${targetHost} ${routingPort}`)}
+                            <p class="text-xs text-slate-400 mt-1">If <code>targetHost</code> above is a short routing alias, substitute the target server FQDN/IP from your Distribution Path config.</p>
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Check Target Trail Filesystem Capacity</h4>
+                            ${makeCodeBlock(`df -h | grep -E 'Filesystem|ogg|ggs|trail'`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">3. Inspect Distribution &amp; Receiver Service Logs</h4>
+                            <p class="text-sm text-slate-400">Check the OGG MA Distribution Service and Receiver Service consoles for TCP/TLS timeouts, disk-full errors, or stopped paths. Follow change control before restarting services.</p>
+                        </div>`;
+                }
+                // Rule 5: Source / Extract
+                else if (totalLag > 0 && extLag > (totalLag * 0.50)) {
+                    visualScenario = 'source';
+                    statusColor = 'bg-yellow-500';
+                    diagnosisTitle = 'WARNING: Source Database / Extract Bottleneck';
+                    diagnosisSubtext = `Extract Lag accounts for ${safePct(extLag, totalLag)}% of total delay. Capture is slow reading redo/archive logs or spilling large open transactions.`;
+                    highlightCard('card-ext', 'yellow');
+                    actionHtml = `
+                        <div>
+                            <h4 class="font-bold text-white">1. Check Long-Running Uncommitted Transactions on Source DB</h4>
+                            ${makeCodeBlock(`SELECT s.sid, s.serial#, s.username, s.program, t.start_time, t.used_ublk, t.used_urec
+FROM v$transaction t
+JOIN v$session s ON t.ses_addr = s.saddr
+ORDER BY t.used_ublk DESC;`)}
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-white">2. Check Extract Report &amp; Cache Manager</h4>
+                            <p class="text-sm text-slate-400">Review the OGG MA Admin Service report/log for <code>${escapeHtml(extName)}</code> for long-running transaction warnings (e.g., <code>OGG-01027</code>), temp disk spills, or redo/archive log I/O waits.</p>
+                        </div>`;
+                }
+                // Default: Healthy
+                else {
+                    visualScenario = 'healthy';
+                    statusColor = 'bg-green-500';
+                    diagnosisTitle = 'Pipeline Healthy / Normal Load';
+                    diagnosisSubtext = 'Metrics do not breach structural bottleneck thresholds. Continue routine monitoring.';
+                    actionHtml = `<p class="text-sm text-slate-300">No immediate DBA intervention indicated based on these lag ratios. Verify discard counts and report logs periodically to catch silent row-level issues.</p>`;
+                }
+
+                // Inject Master Lag Explanation
+                document.getElementById('masterLagExplanation').innerHTML = `
+                    <div class="bg-slate-800 p-4 rounded-xl border border-slate-600 shadow-inner">
+                        <h4 class="text-sky-400 font-bold mb-3 uppercase tracking-widest text-xs border-b border-slate-600 pb-2">Master Lag Metrics Explained</h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div class="bg-slate-900 p-4 rounded border border-slate-700 relative overflow-hidden">
+                                <div class="absolute right-0 top-0 h-full w-1 bg-sky-500"></div>
+                                <div class="text-xs text-slate-400 uppercase font-bold tracking-wider">Total Lag (Flight Time)</div>
+                                <div class="text-2xl sm:text-3xl font-black text-white my-1">${totalLag.toFixed(2)}s</div>
+                                <p class="text-xs text-slate-400">End-to-end time for the <em>last completed</em> heartbeat record.</p>
+                            </div>
+                            <div class="bg-slate-900 p-4 rounded border border-slate-700 relative overflow-hidden">
+                                <div class="absolute right-0 top-0 h-full w-1 bg-indigo-500"></div>
+                                <div class="text-xs text-slate-400 uppercase font-bold tracking-wider">System Lag (Data Staleness)</div>
+                                <div class="text-2xl sm:text-3xl font-black text-white my-1">${systemLag.toFixed(2)}s</div>
+                                <p class="text-xs text-slate-400">Drift vs. Total Lag: <strong>${lagDelta.toFixed(2)}s</strong></p>
+                            </div>
+                        </div>
+                    </div>`;
+
+                document.getElementById('deepDiveContainer').innerHTML = getDeepDiveHtml(visualScenario, totalLag, readLag, applyLag, systemLag, extLag, pumpLag);
+                document.getElementById('visualExplanation').innerHTML = getAdvancedVisual(visualScenario);
+
+                const titleEl = document.getElementById('diagnosisTitle');
+                document.getElementById('statusIndicator').className = `absolute top-0 left-0 w-2 h-full ${statusColor}`;
+                titleEl.innerText = diagnosisTitle;
+                titleEl.className = `text-xl sm:text-2xl font-bold mb-1 ${statusColor.replace('bg-', 'text-').replace('-500', '-400')}`;
+                document.getElementById('diagnosisSubtext').innerHTML = diagnosisSubtext;
+                document.getElementById('actionSteps').innerHTML = actionHtml;
+
+                setTimeout(() => {
+                    try {
+                        renderAdvancedCharts(extLag, pumpLag, readLag, applyLag);
+                    } catch (chartErr) {
+                        console.error('Chart rendering error:', chartErr);
+                        document.getElementById('chartFallback').classList.remove('hidden');
+                        document.getElementById('chartGrid').classList.add('hidden');
+                    }
+                }, 40);
+
+            } catch (err) {
+                console.error('Triage Engine Error:', err);
+                alert('Error parsing payload. Confirm the text follows the expected GoldenGate heartbeat format.');
+            }
+        }
+    </script>
+</body>
+</html>
